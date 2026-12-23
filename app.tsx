@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { definePluginApp, type ExperimentalMessageMetadataProps, experimental_Icon as Icon, useComposer, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { type CSSProperties, useCallback, useEffect, useId, useState } from "react";
+import { definePluginApp, type ExperimentalMessageMetadataProps, experimental_Icon as Icon, useBbNavigate, useComposer, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import { CHANGED } from "./changed";
 import type { contract, Phase, Summary } from "./contract";
 import { colorOf, CSS } from "./style";
@@ -63,8 +63,32 @@ function Detail({ phase: { models, subagents } }: { phase: Phase }) {
   );
 }
 
-function WorkTime({ summary: { totalMs, phases, bar, byThread, tokens }, past }: { summary: Summary; past?: boolean }) {
+/** Opens a list next to it, like "More models" in bb's model picker. A thread in the list opens when clicked */
+function Threads({ threads }: { threads: Phase["threads"] }) {
+  const navigate = useBbNavigate();
+  const id = `tt-${useId().replace(/\W/g, "")}`;
+  return (
+    <>
+      <button type="button" className="tt-more" popoverTarget={id} style={{ anchorName: `--${id}` } as CSSProperties}>
+        <span>{threads.length === 1 ? "1 thread" : `${threads.length} threads`}</span>
+        <Icon name="ChevronRight" className="tt-chevron" aria-hidden="true" />
+      </button>
+      <div id={id} popover="auto" className="tt-list" style={{ positionAnchor: `--${id}` } as CSSProperties}>
+        {threads.map((thread) => (
+          <button key={thread.id} type="button" popoverTarget={id} popoverTargetAction="hide" onClick={() => navigate.toThread(thread.id)}>
+            <span className="tt-title bb-thread-title" title={thread.title}>{thread.title}</span>
+            <span>{duration(thread.ms)}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function WorkTime({ summary: { totalMs, waitingMs, phases, bar, byThread, tokens }, past }: { summary: Summary; past?: boolean }) {
   const [open, setOpen] = useState(false);
+  const waited = waitingMs >= 1000;
+  const total = tokens && (byThread || phases[0].models.length + phases[0].subagents.length > 1);
   return (
     <div className={past ? "tt tt-past" : "tt"}>
       <button type="button" className="tt-head" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -87,15 +111,17 @@ function WorkTime({ summary: { totalMs, phases, bar, byThread, tokens }, past }:
                 <span className="tt-spent">
                   <span>{duration(phase.ms)}</span>
                   {phase.isVerification && phase.repeats > 0 && <span>{phase.repeats === 1 ? "Rechecked 1 time" : `Rechecked ${phase.repeats} times`}</span>}
+                  {phase.threads.length > 0 && <Threads threads={phase.threads} />}
                 </span>
               </div>
               {byThread && <Detail phase={phase} />}
             </div>
           ))}
           {!byThread && phases[0].models.length > 0 && <div className="tt-group tt-foot"><Detail phase={phases[0]} /></div>}
-          {tokens && (byThread || phases[0].models.length + phases[0].subagents.length > 1) && (
-            <div className={byThread ? "tt-group tt-foot" : "tt-group"}>
-              <div className="tt-line"><span className="tt-who">Total</span><TokenCount tokens={tokens} /></div>
+          {(total || waited) && (
+            <div className={byThread || !phases[0].models.length ? "tt-group tt-foot" : "tt-group"}>
+              {total && <div className="tt-line"><span className="tt-who">Total</span><TokenCount tokens={tokens} /></div>}
+              {waited && <div className="tt-line"><span className="tt-who">Waiting for you</span><span className="tt-model"><span>{duration(waitingMs)}</span> <span>(not in the total)</span></span></div>}
             </div>
           )}
         </div>

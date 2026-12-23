@@ -6,9 +6,13 @@ Shows how long the latest task took, which model did each part and how many toke
 - **Expanded:** the time of each phase, the models and effort that ran, how many times the work was sent back for another check, tokens, and the subagents that were started.
 - **In the chat:** when you start the next task, the finished one leaves the same line above your new message. Only the display adds it, so the agent never reads it.
 - **With child threads,** time is split by phase, such as Implementation and Verification. Coordination is the parent's own time while no child works.
-- **In a single thread,** time is split by kind of work: commands, thinking and replies, file edits, file reads.
+- **In a single thread,** time is split by kind of work: commands, thinking and replies, file edits, file reads, searches, and compaction of the conversation.
+- **Which threads:** click the number of threads next to a phase for their titles and times, longest first. Click a title to open that thread.
+- **Waiting for you:** how long the work stood still until you answered a question or an approval.
 
 ![Time, models and tokens of each phase](screenshots/expanded.png)
+
+![The threads behind a phase](screenshots/threads.png)
 
 ![A finished task in the chat](screenshots/in-the-chat.png)
 
@@ -42,7 +46,9 @@ It works by itself. No other plugin, skill or custom instruction is needed.
 ## How time is counted
 
 - A task starts with your message and lasts until your next one. A message sent while the agent or one of its child threads is working belongs to the same task.
-- Time spent waiting for your answer or approval is left out.
+- Time spent waiting for your answer or approval is left out of the total and the bar, and shown on its own line. Questions open at the same time count once.
+- The time next to a thread is its own working time. Threads that ran side by side can add up to more than their phase.
+- Compaction and searches have their own line only in a single thread. With child threads they are part of the phase.
 - Work that overlaps counts once in the total. Phases that ran side by side each keep their own time, so together they can be longer than the total.
 - Subagents are counted but add no time of their own, since they run inside their thread's time.
 - Tasks under a minute are not shown.

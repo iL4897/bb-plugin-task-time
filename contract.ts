@@ -16,10 +16,14 @@ const phase = z.object({
   /** Times a thread was sent back to do the same phase again */
   repeats: z.number(),
   isVerification: z.boolean(),
+  /** Child threads that did this phase, longest first. Empty when the thread on screen did it */
+  threads: z.array(z.object({ id: z.string(), title: z.string(), ms: z.number() })),
 });
 const summary = z.object({
   running: z.boolean(),
   totalMs: z.number(),
+  /** Time spent waiting for the user's answer or approval, which totalMs leaves out */
+  waitingMs: z.number(),
   /** false: a single thread, split by kind of work */
   byThread: z.boolean(),
   /** Empty when there is nothing to show yet, such as work under a minute */

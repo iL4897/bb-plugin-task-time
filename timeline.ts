@@ -18,12 +18,13 @@ const BAR_STEPS = 100;
 const COORDINATION = "Coordination";
 const THINKING = "Thinking and replies";
 /** Kinds of work in a single thread. When several run at once, the earlier one here counts */
-const KINDS = ["File edits", "Commands", "Other", "File reads", THINKING];
+const KINDS = ["Compaction", "File edits", "Commands", "Searches", "Other", "File reads", THINKING];
 const ITEM_KINDS: { [item: string]: string | undefined } = {
   fileChange: "File edits",
   commandExecution: "Commands",
   fileRead: "File reads",
-  toolCall: "Other", webSearch: "Other", webFetch: "Other",
+  search: "Searches", webSearch: "Searches",
+  toolCall: "Other", webFetch: "Other",
 };
 
 const requests = (records: Record[]) => records.filter((r): r is Request => r.kind === "request");
@@ -80,13 +81,29 @@ function pair(records: { id: string; at: number; open: boolean }[], end: number)
   return spans;
 }
 
+/**
+ * When the conversation was being compacted. Claude Code reports a new start every 30 seconds and only the last one ends,
+ * so they count as one. Without an end it lasts until the last start.
+ */
+function compactions(records: Record[]): Span[] {
+  const spans: (Span & { turn?: string })[] = [];
+  let current: (typeof spans)[number] | undefined;
+  for (const record of records) {
+    if (record.kind !== "item" || record.item !== "contextCompaction") continue;
+    if (!current || current.turn !== record.turn) spans.push((current = { from: record.at, to: record.at, turn: record.turn }));
+    current.to = record.at;
+    if (!record.open) current = undefined;
+  }
+  return spans;
+}
+
 function subtract(span: Span, holes: Span[]): Span[] {
   return holes.reduce<Span[]>((left, hole) => left.flatMap((s) =>
     [{ from: s.from, to: Math.min(s.to, hole.from) }, { from: Math.max(s.from, hole.to), to: s.to }].filter((p) => p.to > p.from)), [span]);
 }
 
-/** When a thread was working since `start`, without the time it waited for the user */
-function workOf({ records, active }: Thread, start: number, now: number): Work[] {
+/** When a thread was working since `start`, and when it waited for the user instead */
+function workOf({ records, active }: Thread, start: number, now: number): { work: Work[]; waits: Span[] } {
   const turns = new Map<string, { from: number; seq: number; to?: number; last: number }>();
   for (const record of records) {
     if (!record.turn) continue;
@@ -96,15 +113,19 @@ function workOf({ records, active }: Thread, start: number, now: number): Work[]
     turn.last = record.at;
     turns.set(record.turn, turn);
   }
-  const waits = pair(records.flatMap((r) => (r.kind === "wait" ? [{ id: r.id, at: r.at, open: r.pending }] : [])), now);
+  const asking = pair(records.flatMap((r) => (r.kind === "wait" ? [{ id: r.id, at: r.at, open: r.pending }] : [])), now);
   const asked = requests(records);
   const latest = [...turns.values()].at(-1);
-  return [...turns].flatMap(([id, turn]) => {
+  const waits: Span[] = [];
+  const work = [...turns].flatMap(([id, turn]) => {
     // Without an end the turn is still running, or was cut off at its last sign of life
     const span = clip({ from: turn.from, to: turn.to ?? (turn === latest && active ? now : turn.last) }, start, now);
     const { model = "", effort = "" } = asked.filter((r) => r.seq < turn.seq).at(-1) ?? asked[0] ?? {};
-    return span ? subtract(span, waits).map((s) => ({ ...s, model, effort, turn: id, ended: turn.to !== undefined })) : [];
+    if (!span) return [];
+    waits.push(...asking.flatMap((wait) => clip(wait, span.from, span.to) ?? []));
+    return subtract(span, asking).map((s) => ({ ...s, model, effort, turn: id, ended: turn.to !== undefined }));
   });
+  return { work, waits };
 }
 
 /** Cuts time wherever the set of running spans changes */
@@ -142,6 +163,8 @@ function toBar(slices: { ms: number; keys: string[] }[], order: string[], total:
   }
   return bar;
 }
+
+const sum = (parts: { ms: number }[]) => parts.reduce((total, { ms }) => total + ms, 0);
 
 type Helper = { thread: Thread; work: Work[] };
 
@@ -210,29 +233,35 @@ function totalOf(phases: Phase[]): Tokens | null {
 
 /** `root` is the thread on screen; `children` are all threads below it */
 export function summarize(root: Thread, children: Thread[], start: number, now: number, options: { phases: string; roleTags: string; single: boolean }): Summary {
-  const own = workOf(root, start, now);
-  const helpers = children.map((thread) => ({ thread, work: workOf(thread, start, now) })).filter(({ work }) => work.length);
+  const { work: own, waits: ownWaits } = workOf(root, start, now);
+  const below = children.map((thread) => ({ thread, ...workOf(thread, start, now) }));
+  const helpers = below.filter(({ work }) => work.length);
+  // Questions that were open at the same time count once
+  const waitingMs = sum(sweep([...ownWaits, ...below.flatMap(({ waits }) => waits)].map((wait) => ({ ...wait, key: "" }))));
   const running = root.active || helpers.some(({ thread }) => thread.active);
 
-  const nothing: Summary = { running, totalMs: 0, byThread: false, phases: [], tokens: null, bar: [] };
+  const nothing: Summary = { running, totalMs: 0, waitingMs: 0, byThread: false, phases: [], tokens: null, bar: [] };
 
   if (!helpers.length) {
     if (!options.single) return nothing;
     const items = pair(root.records.flatMap((r) => (r.kind === "item" && ITEM_KINDS[r.item] ? [{ id: `${r.item} ${r.id}`, at: r.at, open: r.open }] : [])), now);
-    const kinds = items.flatMap((item) => own.flatMap((work) => {
+    const kinds = [
+      ...items.map((item) => ({ ...item, key: ITEM_KINDS[item.id.split(" ")[0]]! })),
+      ...compactions(root.records).map((span) => ({ ...span, key: "Compaction" })),
+    ].flatMap((item) => own.flatMap((work) => {
       const span = clip(item, work.from, work.to);
-      return span ? [{ ...span, key: ITEM_KINDS[item.id.split(" ")[0]]! }] : [];
+      return span ? [{ ...span, key: item.key }] : [];
     }));
     const slices = sweep([...own.map((work) => ({ ...work, key: THINKING })), ...kinds])
       .map(({ ms, keys }) => ({ ms, keys: [KINDS.find((kind) => keys.includes(kind))!] }));
-    const totalMs = slices.reduce((sum, { ms }) => sum + ms, 0);
+    const totalMs = sum(slices);
     if (totalMs < MIN_MS) return nothing;
-    const time = (name: string) => slices.reduce((sum, { ms, keys }) => (keys[0] === name ? sum + ms : sum), 0);
+    const time = (name: string) => sum(slices.filter(({ keys }) => keys[0] === name));
     const names = KINDS.filter((name) => time(name) >= 1000).sort((a, b) => time(b) - time(a));
-    const phases = names.map((name) => ({ name, isTitle: false, color: name === "Other" ? -1 : KINDS.indexOf(name), ms: time(name), models: [] as Phase["models"], subagents: [] as Phase["subagents"], repeats: 0, isVerification: false }));
+    const phases = names.map((name) => ({ name, isTitle: false, color: name === "Other" ? -1 : KINDS.indexOf(name), ms: time(name), models: [] as Phase["models"], subagents: [] as Phase["subagents"], repeats: 0, isVerification: false, threads: [] as Phase["threads"] }));
     // One thread did all of it, so the models belong to the whole; the first row carries them
     Object.assign(phases[0], { models: modelsOf([{ thread: root, work: own }], start), subagents: subagentsOf([root], start) });
-    return { running, totalMs, byThread: false, phases, tokens: totalOf(phases), bar: toBar(slices, names, totalMs) };
+    return { running, totalMs, waitingMs, byThread: false, phases, tokens: totalOf(phases), bar: toBar(slices, names, totalMs) };
   }
 
   const words = parsePhases(options.phases);
@@ -247,9 +276,9 @@ export function summarize(root: Thread, children: Thread[], start: number, now: 
   // The parent counts only while no child works; the rest of its time is spent waiting alongside them
   const slices = sweep([...own.map((work) => ({ ...work, key: COORDINATION })), ...[...groups].flatMap(([key, group]) => group.helpers.flatMap(({ work }) => work.map((w) => ({ ...w, key }))))])
     .map(({ ms, keys }) => ({ ms, keys: keys.length > 1 ? keys.filter((key) => key !== COORDINATION) : keys }));
-  const totalMs = slices.reduce((sum, { ms }) => sum + ms, 0);
+  const totalMs = sum(slices);
   if (totalMs < MIN_MS) return nothing;
-  const time = (name: string) => slices.reduce((sum, { ms, keys }) => (keys.includes(name) ? sum + ms : sum), 0);
+  const time = (name: string) => sum(slices.filter(({ keys }) => keys.includes(name)));
   const names = [...groups].sort(([, a], [, b]) => a.from - b.from).map(([name]) => name);
   // Known phases keep their color from task to task; the rest take the colors left over
   let next = words.length;
@@ -257,12 +286,13 @@ export function summarize(root: Thread, children: Thread[], start: number, now: 
     const { isTitle, helpers: members } = groups.get(name)!;
     const threads = members.map(({ thread }) => thread);
     const known = words.findIndex((phase) => phase.name === name);
-    const repeats = threads.reduce((sum, { records }) => sum + Math.max(0, requests(records).filter((r) => r.by !== "system" && r.at >= start).length - 1), 0);
-    return { name, isTitle, color: known < 0 ? next++ : known, ms: time(name), models: modelsOf(members, start), subagents: subagentsOf(threads, start), repeats, isVerification: !!words[known]?.words.some((word) => /^verif/i.test(word)) };
+    const repeats = threads.reduce((count, { records }) => count + Math.max(0, requests(records).filter((r) => r.by !== "system" && r.at >= start).length - 1), 0);
+    const list = members.map(({ thread, work }) => ({ id: thread.id, title: thread.title, ms: sum(work.map(({ from, to }) => ({ ms: to - from }))) })).sort((a, b) => b.ms - a.ms);
+    return { name, isTitle, threads: list, color: known < 0 ? next++ : known, ms: time(name), models: modelsOf(members, start), subagents: subagentsOf(threads, start), repeats, isVerification: !!words[known]?.words.some((word) => /^verif/i.test(word)) };
   });
   if (time(COORDINATION)) {
     names.push(COORDINATION);
-    phases.push({ name: COORDINATION, isTitle: false, color: -1, ms: time(COORDINATION), models: modelsOf([{ thread: root, work: own }], start), subagents: subagentsOf([root], start), repeats: 0, isVerification: false });
+    phases.push({ name: COORDINATION, isTitle: false, color: -1, ms: time(COORDINATION), models: modelsOf([{ thread: root, work: own }], start), subagents: subagentsOf([root], start), repeats: 0, isVerification: false, threads: [] });
   }
-  return { running, totalMs, byThread: true, phases, tokens: totalOf(phases), bar: toBar(slices, names, totalMs) };
+  return { running, totalMs, waitingMs, byThread: true, phases, tokens: totalOf(phases), bar: toBar(slices, names, totalMs) };
 }

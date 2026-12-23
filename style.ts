@@ -1,6 +1,6 @@
 /** Phase colors in the order of the "Phase words" setting; for a single thread, in the order of KINDS */
 const THREADS = ["#378add", "#1d9e75", "#d85a30", "#ba7517", "#7f77dd", "#d4537e", "#639922", "#0f9bb0"];
-const SINGLE = ["#378add", "#d85a30", "#878787", "#ba7517", "#7f77dd"];
+const SINGLE = ["#d4537e", "#378add", "#d85a30", "#1d9e75", "#878787", "#ba7517", "#7f77dd"];
 export const colorOf = (index: number, byThread: boolean) => {
   const palette = byThread ? THREADS : SINGLE;
   return index < 0 ? "#878787" : palette[index % palette.length];
@@ -30,6 +30,28 @@ export const CSS = `
 .tt-phase > i { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 .tt-name { overflow: hidden; text-overflow: ellipsis; color: var(--foreground); }
 .tt-spent { grid-column: 3 / -1; display: flex; flex: none; gap: 12px; }
+/* Looks like "More models" and its list in bb's model picker */
+.tt-more { display: flex; align-items: center; gap: 4px; margin: -2px -6px; padding: 2px 6px; border-radius: 4px; }
+.tt-more:hover, .tt-more:focus-visible, .tt-more:has(+ :popover-open) { background: var(--state-hover); color: var(--foreground); outline: none; }
+.tt-list {
+  width: max-content; min-width: 256px; max-width: min(320px, calc(100vw - 16px)); max-height: min(320px, calc(100dvh - 16px)); padding: 4px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--popover); color: var(--popover-foreground);
+  box-shadow: 0 4px 6px -1px rgb(0 0 0 / .1), 0 2px 4px -2px rgb(0 0 0 / .1); font-size: 12px; line-height: 16px;
+}
+/* A browser that cannot place it next to the button shows it in the middle */
+@supports (position-area: right) {
+  .tt-list { inset: auto; margin: 0 4px; position-area: right span-bottom; position-try-fallbacks: --tt-right-up, --tt-below, --tt-above; }
+}
+@position-try --tt-right-up { position-area: right span-top; }
+@position-try --tt-below { position-area: bottom; justify-self: anchor-center; margin: 4px 8px; }
+@position-try --tt-above { position-area: top; justify-self: anchor-center; margin: 4px 8px; }
+.tt-list button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 5px 8px; border-radius: 4px; text-align: left; }
+.tt-list button:hover, .tt-list button:focus-visible { background: var(--state-hover); outline: none; }
+.tt-list button > :last-child { flex: none; color: var(--muted-foreground); }
+.tt-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* bb makes thread titles flex, which would cut them off without an ellipsis */
+.tt .bb-thread-title { display: block; }
+@media (pointer: coarse) and (max-width: 767.98px) { .tt-list button { padding-block: 8px; } }
 .tt-line { white-space: nowrap; }
 .tt-who { grid-column: 2; }
 .tt-model { grid-column: 3; overflow: hidden; text-overflow: ellipsis; }
@@ -41,6 +63,9 @@ export const CSS = `
 /* Too narrow for one line, as on a phone: tokens go below the model, still in columns */
 @container (max-width: 560px) {
   .tt-body { grid-template-columns: 8px auto auto minmax(0, 1fr) auto; column-gap: 6px; }
+  .tt-phase { align-items: start; }
+  .tt-phase > i { margin-top: 4px; }
+  .tt-spent { flex: 1; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
   .tt-line + .tt-line { margin-top: 4px; }
   .tt-model { grid-column: 3 / 5; }
   .tt-time { grid-column: 5; }
