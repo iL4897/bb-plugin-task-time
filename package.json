@@ -1,0 +1,45 @@
+{
+  "name": "bb-plugin-task-time",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "time-tracking",
+    "tokens",
+    "cache-hit-rate",
+    "subagents",
+    "child-threads"
+  ],
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.255"
+  },
+  "bb": {
+    "name": "Task Time",
+    "description": "See how long a task took, which model did each part and how many tokens it used, right above the prompt box.",
+    "branding": {
+      "icon": "Clock"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "token-usage-and-limits",
+    "screenshots": [
+      "./screenshots/expanded.png",
+      "./screenshots/in-the-chat.png"
+    ]
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.255",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "private": true
+}
